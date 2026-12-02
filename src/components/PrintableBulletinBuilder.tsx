@@ -77,7 +77,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
   const [includeContactInfo, setIncludeContactInfo] = useState(false);
   const [showCheckboxes, setShowCheckboxes] = useState(false);
   // Leave the name off requests with no requester ("Anonymous") so the list reads cleanly
-  const [hideAnonymousNames, setHideAnonymousNames] = useState(false);
+  const [hideAnonymousNames, setHideAnonymousNames] = useState(true);
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [paperSize, setPaperSize] = useState<PaperSize>('letter');
   const [inkMode, setInkMode] = useState<'color' | 'black'>('color');
