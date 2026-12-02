@@ -76,6 +76,8 @@ export const PrintableBulletinBuilder: React.FC = () => {
   const [includeAnsweredPraises, setIncludeAnsweredPraises] = useState(true);
   const [includeContactInfo, setIncludeContactInfo] = useState(false);
   const [showCheckboxes, setShowCheckboxes] = useState(false);
+  // Leave the name off requests with no requester ("Anonymous") so the list reads cleanly
+  const [hideAnonymousNames, setHideAnonymousNames] = useState(true);
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [paperSize, setPaperSize] = useState<PaperSize>('letter');
   const [inkMode, setInkMode] = useState<'color' | 'black'>('color');
@@ -350,6 +352,11 @@ export const PrintableBulletinBuilder: React.FC = () => {
     };
   }, []);
 
+  const isAnonymousRequester = (item: PrayerRequest) =>
+    item.isAnonymous || !item.requesterName?.trim() || /^anonymous\b/i.test(item.requesterName.trim());
+  /** The name to print for a request, or '' when anonymous names are hidden */
+  const printName = (item: PrayerRequest) => (hideAnonymousNames && isAnonymousRequester(item) ? '' : item.requesterName);
+
   // Helper to extract clean dignified summary text without date strings
   const getItemSummaryText = (item: PrayerRequest) => {
     // The prayer's title is what prints (the AI writes a short one when a request is shared)
@@ -421,7 +428,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
         if (items.length === 0) return;
         text += `\n${cat.toUpperCase()} (${items.length}): `;
         const lineParts = items.map((item) => {
-          return `${item.requesterName} (${getItemSummaryText(item)})`;
+          return printName(item) ? `${printName(item)} (${getItemSummaryText(item)})` : getItemSummaryText(item);
         });
         text += `${lineParts.join('; ')}.\n`;
       });
@@ -432,7 +439,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
 
         text += `\n--- ${cat.toUpperCase()} (${items.length}) ---\n`;
         items.forEach((item) => {
-          text += `• ${item.requesterName} — ${getItemSummaryText(item)}\n`;
+          text += `• ${printName(item) ? `${printName(item)} — ` : ''}${getItemSummaryText(item)}\n`;
           if (includeContactInfo && item.requesterEmail) {
             text += `  Contact: ${item.requesterEmail} ${item.requesterPhone ? `| ${item.requesterPhone}` : ''}\n`;
           }
@@ -443,7 +450,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
     if (includeAnsweredPraises && praises.length > 0) {
       text += `\n--- PRAISES & ANSWERED PRAYERS (${praises.length}) ---\n`;
       praises.forEach((item) => {
-        text += `• [PRAISE] ${item.requesterName}: ${getItemSummaryText(item)}\n`;
+        text += `• [PRAISE] ${printName(item) ? `${printName(item)}: ` : ''}${getItemSummaryText(item)}\n`;
       });
     }
 
@@ -1157,6 +1164,15 @@ export const PrintableBulletinBuilder: React.FC = () => {
               />
               <span>Include Pastor's note header</span>
             </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hideAnonymousNames}
+                onChange={(e) => setHideAnonymousNames(e.target.checked)}
+                className="rounded text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Hide &quot;Anonymous&quot; names</span>
+            </label>
           </div>
 
           {/* Column 4: Confidential & Title */}
@@ -1280,8 +1296,14 @@ export const PrintableBulletinBuilder: React.FC = () => {
                         const body = getItemSummaryText(item);
                         return (
                           <span key={item.id}>
-                            <strong className="font-semibold text-stone-900">{item.requesterName}</strong>
-                            {' '}({body})
+                            {printName(item) ? (
+                              <>
+                                <strong className="font-semibold text-stone-900">{printName(item)}</strong>
+                                {' '}({body})
+                              </>
+                            ) : (
+                              body
+                            )}
                             {idx < items.length - 1 ? '; ' : '.'}
                           </span>
                         );
@@ -1299,8 +1321,14 @@ export const PrintableBulletinBuilder: React.FC = () => {
                   <span className="text-stone-700">
                     {praises.map((praise, idx) => (
                       <span key={praise.id}>
-                        <strong className="font-semibold text-emerald-950">{praise.requesterName}</strong>
-                        {' '}({getItemSummaryText(praise)})
+                        {printName(praise) ? (
+                          <>
+                            <strong className="font-semibold text-emerald-950">{printName(praise)}</strong>
+                            {' '}({getItemSummaryText(praise)})
+                          </>
+                        ) : (
+                          getItemSummaryText(praise)
+                        )}
                         {idx < praises.length - 1 ? '; ' : '.'}
                       </span>
                     ))}
@@ -1337,7 +1365,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
                         </td>
                       )}
                       <td className="p-1 px-2 font-bold text-stone-900 font-serif-church align-top whitespace-nowrap">
-                        {item.requesterName}
+                        {printName(item)}
                       </td>
                       <td className="p-1 px-2 text-stone-800 align-top">
                         {getItemSummaryText(item)}
@@ -1378,7 +1406,7 @@ export const PrintableBulletinBuilder: React.FC = () => {
                           className={idx % 2 === 0 ? 'bg-emerald-50/40' : 'bg-white'}
                         >
                           <td className="p-1 px-2 font-bold text-emerald-950 font-serif-church w-1/4">
-                            {praise.requesterName}
+                            {printName(praise)}
                           </td>
                           <td className="p-1 px-2 text-stone-800">
                             {getItemSummaryText(praise)}
@@ -1448,10 +1476,12 @@ export const PrintableBulletinBuilder: React.FC = () => {
                             {showCheckboxes && (
                               <span className="inline-block w-2.5 h-2.5 border border-stone-400 rounded-2xs shrink-0 mr-1.5 align-middle -mt-0.5" />
                             )}
-                            <span className="font-bold text-stone-950 font-serif-church">
-                              {item.requesterName}
-                            </span>
-                            <span className="text-stone-500 mx-1">—</span>
+                            {printName(item) && (
+                              <>
+                                <span className="font-bold text-stone-950 font-serif-church">{printName(item)}</span>
+                                <span className="text-stone-500 mx-1">—</span>
+                              </>
+                            )}
                             <span className="text-stone-800">
                               {getItemSummaryText(item)}
                             </span>
@@ -1496,10 +1526,12 @@ export const PrintableBulletinBuilder: React.FC = () => {
                   <ul className="space-y-1">
                     {praises.map((praise) => (
                       <li key={praise.id} className="break-inside-avoid page-break-inside-avoid text-stone-800">
-                        <strong className="font-serif-church text-emerald-950 font-bold">
-                          {praise.requesterName}
-                        </strong>
-                        <span className="text-stone-500 mx-1">—</span>
+                        {printName(praise) && (
+                          <>
+                            <strong className="font-serif-church text-emerald-950 font-bold">{printName(praise)}</strong>
+                            <span className="text-stone-500 mx-1">—</span>
+                          </>
+                        )}
                         <span>{getItemSummaryText(praise)}</span>
                       </li>
                     ))}
