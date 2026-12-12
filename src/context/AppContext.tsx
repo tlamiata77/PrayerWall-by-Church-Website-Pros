@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Church, PrayerRequest, UserRole, VisibilityType, RequestCategory, ModerationStatus, AppTab, UserAccount, DirectoryMember, DirectoryContact } from '../types';
 import { SAMPLE_75_WEEKLY_REQUESTS } from '../data/sample75Requests';
 import { isDateString, parseDateToISO, healPrayerRequest } from '../utils/csvParser';
+import type { ImportedListing } from '../utils/directoryCsv';
 import {
   supabase,
   churchFromRow,
@@ -92,6 +93,8 @@ interface AppContextType {
     churchId: string;
     title?: string;
     avatarUrl?: string;
+    /** A personal directory invite: joins the church already approved and links the listing */
+    inviteToken?: string;
   }) => Promise<AuthResult>;
   registerChurch: (input: RegisterChurchInput) => Promise<AuthResult & { churchId?: string }>;
   sendPasswordReset: (email: string) => Promise<AuthResult>;
@@ -110,6 +113,11 @@ interface AppContextType {
     member: Omit<DirectoryMember, 'id' | 'createdAt' | 'contacts'> & { privateContacts: DirectoryContact[] }
   ) => string;
   updateDirectoryMember: (id: string, updates: Partial<DirectoryMember>) => void;
+  /** Adds spreadsheet rows to the current church's directory; same-name listings are updated when asked */
+  importDirectoryListings: (
+    listings: ImportedListing[],
+    options: { updateExisting: boolean }
+  ) => Promise<{ added: number; updated: number; error?: string }>;
   deleteDirectoryMember: (id: string) => void;
   /** Saves a (cropped) directory photo to the church's photo store; returns the value for photoUrl */
   uploadDirectoryPhoto: (photo: Blob) => Promise<{ photoUrl: string; photoSrc: string }>;
@@ -561,6 +569,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           phone: data.phone?.trim() || '',
           title: data.title?.trim() || '',
           church_id: data.churchId,
+          ...(data.inviteToken ? { invite_token: data.inviteToken } : {}),
         },
       },
     });
@@ -780,6 +789,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         if (updates.privateContacts && existing) savePrivateContacts(id, existing.churchId, updates.privateContacts);
       });
+  };
+
+  const importDirectoryListings: AppContextType['importDirectoryListings'] = async (listings, { updateExisting }) => {
+    const churchId = currentChurchId;
+    const byName = new Map(
+      directory.filter((m) => m.churchId === churchId).map((m) => [m.name.trim().toLowerCase(), m] as const)
+    );
+    const toAdd: DirectoryMember[] = [];
+    const privateRows: ReturnType<typeof directoryPrivateRow>[] = [];
+    const toUpdate: Array<{ id: string; changes: Partial<DirectoryMember> }> = [];
+    const year = String(new Date().getFullYear());
+
+    for (const l of listings) {
+      const fields = {
+        name: l.name,
+        roleTitle: l.roleTitle,
+        group: l.group,
+        contacts: publishedContacts(l.contacts),
+        privateContacts: l.contacts,
+        address: l.address || undefined,
+        familyMembers: l.familyMembers || undefined,
+        bio: l.bio || undefined,
+        isPublicInDirectory: l.isPublicInDirectory,
+      };
+      const existing = byName.get(l.name.trim().toLowerCase());
+      if (existing) {
+        if (updateExisting) {
+          toUpdate.push({ id: existing.id, changes: fields });
+          privateRows.push(directoryPrivateRow(existing.id, churchId, l.contacts));
+        }
+        continue;
+      }
+      const member: DirectoryMember = { ...fields, id: newId('dir'), churchId, photoUrl: '', joinedYear: year, createdAt: new Date().toISOString() };
+      byName.set(l.name.trim().toLowerCase(), member);
+      toAdd.push(member);
+      privateRows.push(directoryPrivateRow(member.id, churchId, l.contacts));
+    }
+
+    const strip = (m: Partial<DirectoryMember>) => {
+      const { privateContacts: _p, photoSrc: _s, profileId: _pr, ...rest } = m;
+      return directoryToRow(rest);
+    };
+    try {
+      for (let i = 0; i < toAdd.length; i += 200) {
+        const { error } = await supabase.from('directory_members').insert(toAdd.slice(i, i + 200).map(strip));
+        if (error) throw error;
+      }
+      for (const u of toUpdate) {
+        const { error } = await supabase.from('directory_members').update(strip(u.changes)).eq('id', u.id);
+        if (error) throw error;
+      }
+      for (let i = 0; i < privateRows.length; i += 200) {
+        const { error } = await supabase
+          .from('directory_member_private')
+          .upsert(privateRows.slice(i, i + 200), { onConflict: 'member_id' });
+        if (error) throw error;
+      }
+    } catch (e) {
+      reportError('Importing the directory', e);
+      await refreshData();
+      return { added: 0, updated: 0, error: e instanceof Error ? e.message : 'The import did not finish. Please try again.' };
+    }
+
+    setDirectory((prev) => [
+      ...toAdd,
+      ...prev.map((m) => {
+        const u = toUpdate.find((x) => x.id === m.id);
+        return u ? { ...m, ...u.changes } : m;
+      }),
+    ]);
+    return { added: toAdd.length, updated: toUpdate.length };
   };
 
   const deleteDirectoryMember = (id: string) => {
@@ -1455,6 +1535,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addDirectoryMember,
         updateDirectoryMember,
         deleteDirectoryMember,
+        importDirectoryListings,
         uploadDirectoryPhoto,
         addPrayerRequest,
         incrementPrayerCount,

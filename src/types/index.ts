@@ -160,6 +160,8 @@ export interface DirectoryMember {
   joinedYear?: string;
   isPublicInDirectory: boolean;
   createdAt?: string;
+  /** The account linked to this listing (set when someone joins from their invite) */
+  profileId?: string;
 }
 
 export interface PrintConfig {
