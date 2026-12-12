@@ -4,6 +4,10 @@ import { getChurchTheme } from '../utils/theme';
 import { sortDirectory } from '../utils/directoryOrder';
 import { PhotoCropper } from './PhotoCropper';
 import { DirectoryPrintSheet } from './DirectoryPrintSheet';
+import { DirectoryImportModal } from './DirectoryImportModal';
+import { InviteListingModal, BulkInviteModal, listingInviteStatus } from './DirectoryInviteModals';
+import { DirectoryInvite, loadInvites } from '../lib/directoryInvites';
+import { directoryExportRows, downloadCsv } from '../utils/directoryCsv';
 import {
   Users,
   Search,
@@ -24,6 +28,8 @@ import {
   CheckCircle2,
   EyeOff,
   UserPlus,
+  Download,
+  Send,
 } from 'lucide-react';
 import { DirectoryContact, DirectoryGroup, DirectoryMember } from '../types';
 
@@ -99,6 +105,23 @@ export const ChurchDirectory: React.FC = () => {
   const [cropSource, setCropSource] = useState<string | null>(null);
 
   const canManageDirectory = activeRole === 'church_staff' || activeRole === 'super_admin';
+
+  // Spreadsheet upload and invites (staff)
+  const [importOpen, setImportOpen] = useState(false);
+  const [bulkInviteOpen, setBulkInviteOpen] = useState(false);
+  const [invitingMember, setInvitingMember] = useState<DirectoryMember | null>(null);
+  const [invites, setInvites] = useState<DirectoryInvite[]>([]);
+  useEffect(() => {
+    if (!canManageDirectory || !currentChurchId) return;
+    let cancelled = false;
+    loadInvites(currentChurchId)
+      .then((rows) => !cancelled && setInvites(rows))
+      .catch(() => !cancelled && setInvites([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [canManageDirectory, currentChurchId]);
+  const addInvites = (added: DirectoryInvite[]) => setInvites((prev) => [...added, ...prev]);
 
   // Free object URLs made for previews
   useEffect(() => {
@@ -339,6 +362,17 @@ export const ChurchDirectory: React.FC = () => {
     );
   };
 
+  const inviteBadge = (m: DirectoryMember) => {
+    const status = listingInviteStatus(m, invites);
+    if (status === 'joined') return <span className="font-semibold text-emerald-700">Has an account</span>;
+    if (status === 'invited') return <span className="font-semibold text-amber-700">Invited</span>;
+    return (
+      <button type="button" onClick={() => setInvitingMember(m)} className="font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-2 cursor-pointer">
+        Not invited
+      </button>
+    );
+  };
+
   const input =
     'w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-stone-200 bg-white focus:outline-none focus:ring-2 focus:ring-stone-300';
   const label = 'block text-xs font-semibold text-stone-700 mb-1';
@@ -353,7 +387,7 @@ export const ChurchDirectory: React.FC = () => {
             {churchMembers.length} {churchMembers.length === 1 ? 'listing' : 'listings'} · private to {currentChurch.name} members
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => (layoutMode === 'printable' ? window.print() : setLayoutMode('printable'))}
             className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-50 text-stone-700 rounded-xl text-sm font-semibold border border-stone-200 cursor-pointer"
@@ -361,6 +395,41 @@ export const ChurchDirectory: React.FC = () => {
             <Printer className="w-4 h-4" />
             <span className="hidden sm:inline">{layoutMode === 'printable' ? 'Print' : 'Printable'}</span>
           </button>
+          {canManageDirectory && (
+            <>
+              <button
+                onClick={() => setImportOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-50 text-stone-700 rounded-xl text-sm font-semibold border border-stone-200 cursor-pointer"
+                title="Upload a spreadsheet"
+              >
+                <Upload className="w-4 h-4" />
+                <span className="hidden sm:inline">Upload</span>
+              </button>
+              <button
+                onClick={() =>
+                  downloadCsv(
+                    `${currentChurch.slug}-directory-${new Date().toISOString().slice(0, 10)}.csv`,
+                    directoryExportRows(sortDirectory(churchMembers), (m) => listingInviteStatus(m, invites) === 'joined')
+                  )
+                }
+                disabled={churchMembers.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-50 text-stone-700 rounded-xl text-sm font-semibold border border-stone-200 cursor-pointer disabled:opacity-50"
+                title="Download the directory as a spreadsheet"
+              >
+                <Download className="w-4 h-4" />
+                <span className="hidden sm:inline">Download</span>
+              </button>
+              <button
+                onClick={() => setBulkInviteOpen(true)}
+                disabled={churchMembers.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-50 text-stone-700 rounded-xl text-sm font-semibold border border-stone-200 cursor-pointer disabled:opacity-50"
+                title="Email invites to everyone who hasn't joined"
+              >
+                <Send className="w-4 h-4" />
+                <span className="hidden sm:inline">Email invites</span>
+              </button>
+            </>
+          )}
           {canManageDirectory && (
             <button
               onClick={() => openForm()}
@@ -450,6 +519,9 @@ export const ChurchDirectory: React.FC = () => {
                   </div>
                   {canManageDirectory && (
                     <div className="flex items-center gap-1 shrink-0">
+                      <button onClick={() => setInvitingMember(m)} className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg cursor-pointer" title="Invite to join" aria-label={`Invite ${m.name}`}>
+                        <UserPlus className="w-4 h-4" />
+                      </button>
                       <button onClick={() => openForm(m)} className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg cursor-pointer" title="Edit" aria-label={`Edit ${m.name}`}>
                         <Edit2 className="w-4 h-4" />
                       </button>
@@ -469,10 +541,13 @@ export const ChurchDirectory: React.FC = () => {
                 {m.familyMembers && <p className="text-xs text-stone-600">{m.familyMembers}</p>}
                 {m.bio && <p className="text-xs text-stone-500 italic">{m.bio}</p>}
               </div>
-              {(m.joinedYear || !m.isPublicInDirectory) && (
-                <div className="px-4 py-2 border-t border-stone-100 text-[11px] text-stone-400 flex justify-between">
+              {(m.joinedYear || !m.isPublicInDirectory || canManageDirectory) && (
+                <div className="px-4 py-2 border-t border-stone-100 text-[11px] text-stone-400 flex justify-between gap-2">
                   <span>{m.joinedYear ? `Member since ${m.joinedYear}` : ''}</span>
-                  {!m.isPublicInDirectory && <span className="text-purple-700 font-semibold">Hidden from members</span>}
+                  <span className="flex items-center gap-2">
+                    {!m.isPublicInDirectory && <span className="text-purple-700 font-semibold">Hidden from members</span>}
+                    {canManageDirectory && inviteBadge(m)}
+                  </span>
                 </div>
               )}
             </div>
@@ -496,6 +571,9 @@ export const ChurchDirectory: React.FC = () => {
                   </div>
                   {canManageDirectory && (
                     <div className="flex items-center gap-1 shrink-0">
+                      <button onClick={() => setInvitingMember(m)} className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg cursor-pointer" title="Invite to join" aria-label={`Invite ${m.name}`}>
+                        <UserPlus className="w-4 h-4" />
+                      </button>
                       <button onClick={() => openForm(m)} className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg cursor-pointer" aria-label={`Edit ${m.name}`}>
                         <Edit2 className="w-4 h-4" />
                       </button>
@@ -507,6 +585,7 @@ export const ChurchDirectory: React.FC = () => {
                 </div>
                 {contactLines(m, true)}
                 {m.familyMembers && <div className="text-stone-600">{m.familyMembers}</div>}
+                {canManageDirectory && inviteBadge(m)}
               </div>
             </div>
           ))}
@@ -516,6 +595,20 @@ export const ChurchDirectory: React.FC = () => {
       {/* Printable photo directory */}
       {layoutMode === 'printable' && filteredMembers.length > 0 && (
         <DirectoryPrintSheet church={currentChurch} members={filteredMembers} />
+      )}
+
+      {importOpen && <DirectoryImportModal onClose={() => setImportOpen(false)} />}
+      {bulkInviteOpen && (
+        <BulkInviteModal church={currentChurch} members={churchMembers} invites={invites} onInvitesChanged={addInvites} onClose={() => setBulkInviteOpen(false)} />
+      )}
+      {invitingMember && (
+        <InviteListingModal
+          church={currentChurch}
+          member={directory.find((m) => m.id === invitingMember.id) || invitingMember}
+          invites={invites}
+          onInvitesChanged={addInvites}
+          onClose={() => setInvitingMember(null)}
+        />
       )}
 
       {/* Full-size photo */}

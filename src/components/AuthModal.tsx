@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp, DEMO_CHURCH_SLUG } from '../context/AppContext';
 import { resizeImageFile } from '../utils/imageResize';
+import { readPendingInvite } from '../lib/directoryInvites';
 import {
   X,
   Lock,
@@ -54,6 +55,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setSuccessMsg(null);
       setResetSentTo(null);
       setSelectedChurchId(joinableChurches.some((c) => c.id === currentChurchId) ? currentChurchId : '');
+      // A personal invite fills in the person's name, email and church
+      const pending = readPendingInvite();
+      if (pending && defaultMode === 'register') {
+        if (pending.info.email) setEmail(pending.info.email);
+        if (pending.info.name) setName(pending.info.name);
+        setSelectedChurchId(pending.info.churchId);
+      }
     }
     // Reset only when the window opens; signing up can switch churches while it shows a message
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,6 +75,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // People join a real church: the demo church (what visitors see first) isn't offered, so
   // nobody ends up in it by accident; an invite link (?church=...&join=1) preselects the church
   const joinableChurches = churches.filter((c) => c.slug !== DEMO_CHURCH_SLUG || churches.length === 1);
+  // Set when this window was opened from someone's personal invite link
+  const invite = isOpen ? readPendingInvite() : null;
   const [selectedChurchId, setSelectedChurchId] = useState(
     joinableChurches.some((c) => c.id === currentChurchId) ? currentChurchId : ''
   );
@@ -77,6 +87,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, churches, currentChurchId]);
+  const inviteActive = Boolean(invite && invite.info.churchId === selectedChurchId);
   const [title, setTitle] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
 
@@ -172,6 +183,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       churchId: selectedChurchId,
       title: title.trim() || 'Church Member',
       avatarUrl: avatarUrl || undefined,
+      inviteToken: inviteActive ? invite!.token : undefined,
     });
     setIsSubmitting(false);
 
@@ -180,11 +192,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } else if (res.needsEmailConfirmation) {
       setPassword('');
       setSuccessMsg(
-        `Almost done! We emailed a confirmation link to ${email.trim()}. Open it, then sign in. A pastor or staff member will approve your access to the church directory.`
+        inviteActive
+          ? `Almost done! We emailed a confirmation link to ${email.trim()}. Open it to finish, and you'll be able to see the church directory.`
+          : `Almost done! We emailed a confirmation link to ${email.trim()}. Open it, then sign in. A pastor or staff member will approve your access to the church directory.`
       );
     } else {
       setPassword('');
-      finish('Account created! A pastor or staff member will approve your access to the church directory.', 2200);
+      finish(
+        inviteActive
+          ? 'Account created! Welcome. You can see the church directory now.'
+          : 'Account created! A pastor or staff member will approve your access to the church directory.',
+        2200
+      );
     }
   };
 
@@ -500,6 +519,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </form>
           ) : mode === 'register' ? (
             <form onSubmit={handleRegister} className="space-y-3.5">
+              {inviteActive && (
+                <div className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 leading-relaxed">
+                  <strong>You're invited to the {invite!.info.churchName} church directory.</strong> Your email address is your username.
+                  Choose a password (at least 6 characters) and you'll be able to see the directory right away. Already have an account?
+                  Sign in instead and it will be connected.
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -587,7 +613,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
 
                 <div className="text-[11px] text-stone-500 leading-snug self-end pb-1">
-                  Your pastor or church staff will approve your account before you can see the member directory.
+                  {inviteActive
+                    ? 'Your invite approves your account automatically.'
+                    : 'Your pastor or church staff will approve your account before you can see the member directory.'}
                 </div>
               </div>
 

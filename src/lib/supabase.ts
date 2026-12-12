@@ -210,6 +210,7 @@ export const directoryFromRow = (r: Row, priv?: Row): DirectoryMember => ({
   joinedYear: orUndefined(r.joined_year),
   isPublicInDirectory: r.is_public_in_directory,
   createdAt: r.created_at,
+  profileId: orUndefined(r.profile_id),
 });
 
 const DIRECTORY_COLUMNS: Record<string, string> = {
